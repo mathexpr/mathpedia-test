@@ -165,4 +165,53 @@ them:
   legal code, that same repository holds Abstract Algebra under a
   CC BY 4.0 front-matter statement, so the scope of the repository
   license over each book is unclear and is not relied on.
+  Further fields checked the same way on 2026-12-31: forall x
+  (Magnus, version 1.4 of 2017-12-29) states Attribution 4.0 in its
+  own front matter, and its Calgary remix states CC BY 4.0 with
+  layered attribution through the Cambridge remix, so formal logic
+  has a candidate either way. The Open Logic Text (Open Logic
+  Project, revision of 2026-12-22) states CC BY 4.0 in its own
+  front matter and covers naive set theory and metalogic; its
+  Sets, Logic, Computation remix is likewise CC BY 4.0 except the
+  cover illustrations, which are CC BY-NC 4.0 and stay excluded.
+  A First Course in Complex Analysis (Beck, Marchesi, Pixton, and
+  Sabalka, edition 1.6 of August 2025) states CC BY 4.0 in its own
+  front matter; earlier versions carried an unaltered-reproduction
+  notice instead, so only edition 1.6 or later is a candidate.
+  Introduction to Statistics (Lane and others, Online Edition)
+  states in its own front matter that the work is in the public
+  domain. Mathematical Analysis I (Zakon, Trillia Group edition)
+  states a Creative Commons Attribution Unported license in its
+  own front matter without naming the version there, so the
+  version needs pinning before any import, as with the CC BY 3.0
+  layer above. A First Course in Linear Optimization (Lee, second
+  edition version 2.9) likewise states CC BY 3.0 in its own front
+  matter. Not candidates, each by its own front matter or
+  author page: Topology Without Tears (Morris, all rights
+  reserved, no reproduction without written permission), Category
+  Theory in Context (Riehl, free PDF for personal use only, not
+  for redistribution or derivative works), Measure, Integration &
+  Real Analysis (Axler, CC BY-NC 4.0), Basic Analysis and the
+  other Lebl texts (dual CC BY-NC-SA 4.0 / CC BY-SA 4.0),
+  Introduction to Probability (Grinstead and Snell, GNU Free
+  Documentation License), and Differential Equations (Siefken
+  and Galvão-Sousa, CC BY-SA 4.0). OpenStax Introductory
+  Statistics is not relied on: the first edition states CC BY 4.0,
+  while the current second edition is listed by OpenStax under
+  CC BY-NC-SA 4.0 with additional reuse restrictions, and its
+  preface text still says CC BY 4.0, so the scope is unclear.
+  An Introductory Course in Elementary Number Theory (Raji) is
+  likewise not relied on: its own front matter carries no license
+  statement, and the CC BY 3.0 claim comes only from a later
+  adapter's preface. All of these are textbooks, not encyclopedia
+  articles, so the same splitting and naming questions keep every
+  candidate unimported.
 - How articles are split, merged, or named beyond the slug rule.
+- Validator questions with no rule yet, so the validator does not
+  decide them either: the canonical JSON serialization of the
+  manifest (key order, indentation, ASCII escaping of non-ASCII
+  text), whether a `retrieved` date may lie in the future, the
+  ordering of variant subtags in a `lang` tag, whether the
+  `notes` field may be omitted rather than empty, whether titles
+  collide across tags such as `en` and `en-US`, and how the
+  validator command line treats extra arguments.
