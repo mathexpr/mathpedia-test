@@ -9,15 +9,22 @@ import json
 import re
 import sys
 from pathlib import Path
+from urllib.parse import urlsplit
 
 # Manifest format tag expected in articles/sources.json
 FORMAT_TAG = "mathpedia-test-sources/1"
 
-# Slug file name: lowercase ASCII, digits, hyphens
-FILE_RE = re.compile(r"^[a-z0-9][a-z0-9-]*\.md$")
+# Canonical slug: alnum segments joined by single hyphens
+FILE_RE = re.compile(r"^[a-z0-9]+(-[a-z0-9]+)*\.md$")
 
 # Language tag shape, e.g. en, ja, zh-Hant
 LANG_RE = re.compile(r"^[a-z]{2,3}(-[A-Za-z0-9]+)*$")
+
+# Exact retrieval date shape; calendar validity checked separately
+DATE_RE = re.compile(r"^\d{4}-\d{2}-\d{2}$")
+
+# One host label: interior hyphens only
+HOST_LABEL_RE = re.compile(r"^[a-z0-9]([a-z0-9-]*[a-z0-9])?$")
 
 # Licenses admissible under the repository CC-BY-4.0 terms
 LICENSES = {"CC-BY-4.0", "CC0-1.0"}
@@ -36,6 +43,61 @@ FIELDS = {
 }
 
 
+def has_control(text, allowed=""):
+    """Report control characters outside the allowed set."""
+    return any(
+        (ord(char) < 0x20 or ord(char) == 0x7F) and char not in allowed
+        for char in text
+    )
+
+
+def check_canonical_string(entry, field, where, errors, allow_empty=False):
+    """Check one canonical manifest string field."""
+    value = entry[field]
+    if not isinstance(value, str):
+        errors.append(f"{where}: {field} must be a string")
+        return
+    if not allow_empty and not value:
+        errors.append(f"{where}: {field} must be a non-empty string")
+    if value != value.strip():
+        errors.append(f"{where}: {field} must not have surrounding whitespace")
+    if has_control(value):
+        errors.append(f"{where}: {field} must not contain control characters")
+
+
+def check_source_url(source, where, errors):
+    """Check canonical external source URL shape."""
+    if any(char.isspace() for char in source) or has_control(source):
+        errors.append(f"{where}: source URL must not contain whitespace or controls")
+        return
+    try:
+        parts = urlsplit(source)
+        # Port access raises on out-of-range or malformed ports
+        port = parts.port
+    except ValueError:
+        errors.append(f"{where}: source URL has an invalid port, got {source!r}")
+        return
+    if parts.scheme != "https" or not parts.netloc:
+        errors.append(f"{where}: source must be an https:// URL with a host")
+        return
+    if parts.username is not None or parts.password is not None:
+        errors.append(f"{where}: source URL must not embed credentials")
+    # Raw authority text preserves host case and empty-port spelling
+    raw_authority = parts.netloc.rpartition("@")[2]
+    raw_host = raw_authority.split(":")[0]
+    if raw_authority.endswith(":"):
+        errors.append(f"{where}: source URL has an empty port")
+    host = parts.hostname
+    if host is not None and raw_host != host:
+        errors.append(f"{where}: source URL host is not canonical, got {raw_host!r}")
+    if host is None or any(
+        not HOST_LABEL_RE.match(label) for label in host.split(".")
+    ):
+        errors.append(f"{where}: source URL host is not canonical, got {host!r}")
+    if port is not None and not 1 <= port <= 65535:
+        errors.append(f"{where}: source URL port out of range, got {port}")
+
+
 def check_entry(entry, where, errors):
     """Check one manifest entry's fields; return the entry or None."""
     if not isinstance(entry, dict):
@@ -51,12 +113,11 @@ def check_entry(entry, where, errors):
     if not isinstance(file, str) or not FILE_RE.match(file):
         errors.append(f"{where}: file must be a slug *.md name, got {file!r}")
     for field in ("title", "author", "attribution"):
-        value = entry[field]
-        if not isinstance(value, str) or not value.strip():
-            errors.append(f"{where}: {field} must be a non-empty string")
+        check_canonical_string(entry, field, where, errors)
+    check_canonical_string(entry, "notes", where, errors, allow_empty=True)
     if not isinstance(entry["lang"], str) or not LANG_RE.match(entry["lang"]):
         errors.append(f"{where}: lang must be a language tag, got {entry['lang']!r}")
-    if entry["license"] not in LICENSES:
+    if not isinstance(entry["license"], str) or entry["license"] not in LICENSES:
         errors.append(
             f"{where}: license must be one of {sorted(LICENSES)}, "
             f"got {entry['license']!r}"
@@ -67,10 +128,15 @@ def check_entry(entry, where, errors):
         if retrieved is not None:
             errors.append(f"{where}: original article must have retrieved null")
     elif isinstance(source, str) and source.startswith("https://"):
-        # External source requires a real retrieval date
-        try:
-            datetime.date.fromisoformat(retrieved)
-        except (TypeError, ValueError):
+        check_source_url(source, where, errors)
+        # External source requires a real retrieval date in exact shape
+        valid_date = isinstance(retrieved, str) and DATE_RE.match(retrieved)
+        if valid_date:
+            try:
+                datetime.date.fromisoformat(retrieved)
+            except ValueError:
+                valid_date = False
+        if not valid_date:
             errors.append(
                 f"{where}: external source requires retrieved as a real "
                 f"YYYY-MM-DD date, got {retrieved!r}"
@@ -80,8 +146,6 @@ def check_entry(entry, where, errors):
             f"{where}: source must be 'original' or an https:// URL, "
             f"got {source!r}"
         )
-    if not isinstance(entry["notes"], str):
-        errors.append(f"{where}: notes must be a string")
     return entry
 
 
@@ -93,8 +157,12 @@ def check_article(path, entry, errors):
     except UnicodeDecodeError:
         errors.append(f"{path.name}: not valid UTF-8")
         return
+    if text.startswith("\ufeff"):
+        errors.append(f"{path.name}: byte-order mark not allowed")
     if "\r" in text:
         errors.append(f"{path.name}: CR found; LF line endings required")
+    if has_control(text, allowed="\t\n"):
+        errors.append(f"{path.name}: control character other than tab or LF found")
     if not text.endswith("\n"):
         errors.append(f"{path.name}: must end with a newline")
     lines = text.split("\n")
@@ -109,6 +177,37 @@ def check_article(path, entry, errors):
         errors.append(f"{path.name}: article body is empty")
 
 
+def reject_duplicate_keys(pairs):
+    """Build a JSON object, rejecting duplicate keys at any level."""
+    obj = {}
+    for key, value in pairs:
+        if key in obj:
+            raise ValueError(f"duplicate JSON key {key!r}")
+        obj[key] = value
+    return obj
+
+
+def load_manifest(manifest_path, errors):
+    """Read and decode the manifest; return the parsed value or None."""
+    raw = manifest_path.read_bytes()
+    try:
+        text = raw.decode("utf-8")
+    except UnicodeDecodeError:
+        errors.append("sources.json: not valid UTF-8")
+        return None
+    if text.startswith("\ufeff"):
+        errors.append("sources.json: byte-order mark not allowed")
+    if "\r" in text:
+        errors.append("sources.json: CR found; LF line endings required")
+    if not text.endswith("\n"):
+        errors.append("sources.json: must end with a newline")
+    try:
+        return json.loads(text, object_pairs_hook=reject_duplicate_keys)
+    except (json.JSONDecodeError, ValueError) as exc:
+        errors.append(f"sources.json: invalid JSON: {exc}")
+        return None
+
+
 def validate(root):
     """Validate articles/ under root; return a list of error strings."""
     errors = []
@@ -116,12 +215,11 @@ def validate(root):
     manifest_path = articles_dir / "sources.json"
     if not manifest_path.is_file():
         return [f"missing {manifest_path}"]
-    try:
-        manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
-    except (UnicodeDecodeError, json.JSONDecodeError) as exc:
-        return [f"sources.json: invalid JSON: {exc}"]
+    manifest = load_manifest(manifest_path, errors)
+    if manifest is None:
+        return errors
     if not isinstance(manifest, dict) or set(manifest) != {"format", "sources"}:
-        return ["sources.json: top level must have exactly format and sources"]
+        return errors + ["sources.json: top level must have exactly format and sources"]
     if manifest["format"] != FORMAT_TAG:
         errors.append(
             f"sources.json: format must be {FORMAT_TAG!r}, "
@@ -132,26 +230,41 @@ def validate(root):
 
     entries = {}
     titles = {}
+    files_in_order = []
     for index, raw_entry in enumerate(manifest["sources"]):
         entry = check_entry(raw_entry, f"sources[{index}]", errors)
         if entry is None or not isinstance(entry.get("file"), str):
             continue
         file = entry["file"]
+        files_in_order.append(file)
         if file in entries:
             errors.append(f"sources[{index}]: duplicate entry for {file}")
             continue
         entries[file] = entry
-        # One title per language
-        key = (entry["lang"], entry["title"])
-        if key in titles:
-            errors.append(
-                f"sources[{index}]: duplicate title {entry['title']!r} "
-                f"for lang {entry['lang']!r} (also {titles[key]})"
-            )
-        else:
-            titles[key] = file
+        # One title per language, tags compared case-insensitively
+        if isinstance(entry["lang"], str) and isinstance(entry["title"], str):
+            key = (entry["lang"].lower(), entry["title"])
+            if key in titles:
+                errors.append(
+                    f"sources[{index}]: duplicate title {entry['title']!r} "
+                    f"for lang {entry['lang']!r} (also {titles[key]})"
+                )
+            else:
+                titles[key] = file
+    if files_in_order != sorted(files_in_order):
+        errors.append("sources.json: entries must be sorted by file")
 
-    on_disk = {p.name for p in articles_dir.glob("*.md")}
+    # articles/ holds exactly the manifest and the listed articles
+    on_disk = set()
+    for path in sorted(articles_dir.iterdir()):
+        if path.is_dir():
+            errors.append(f"{path.name}: subdirectory not allowed in articles/")
+        elif path.name == "sources.json":
+            continue
+        elif path.name.endswith(".md"):
+            on_disk.add(path.name)
+        else:
+            errors.append(f"{path.name}: stray file in articles/")
     for name in sorted(on_disk - set(entries)):
         errors.append(f"{name}: no provenance entry in sources.json")
     for name in sorted(set(entries) - on_disk):

@@ -8,10 +8,15 @@ and a validator with formal tests.
 ## Article format
 
 Articles live in `articles/` as `*.md` files, one article per file.
-The file name is a slug: lowercase ASCII letters, digits, and hyphens,
-starting with a letter or digit (`prime-number.md`).
+The file name is a slug: segments of lowercase ASCII letters and
+digits joined by single hyphens (`prime-number.md`); no leading,
+trailing, or doubled hyphen. `articles/` contains exactly
+`sources.json` and the listed article files: no other files and no
+subdirectories.
 
 - The file is UTF-8 text with LF line endings and ends with a newline.
+  It contains no control characters other than tab and LF, and no
+  byte-order mark.
 - The first line is exactly `# <title>`, the article title as a level-1
   heading. The same title is recorded in the manifest.
 - The rest of the file is the article body in Markdown. How mathematics
@@ -43,7 +48,19 @@ CC-BY-4.0, CC0, or the public domain; share-alike text (for example
 CC-BY-SA) cannot be relicensed under CC-BY-4.0 and is not admitted.
 The manifest entry is the record of that check.
 
-Two articles in the same language never share a title.
+Two articles in the same language never share a title; language tags
+compare case-insensitively for this rule.
+
+The manifest itself is UTF-8 text with LF line endings, ends with a
+newline, and contains no duplicate JSON object keys at any level.
+Entries are sorted by `file`. String fields are canonical: `title`,
+`author`, and `attribution` are non-empty, `notes` may be empty, and
+none of them has leading or trailing whitespace or contains control
+characters. An external `source` is a canonical `https://` URL: it has
+a host made of dot-separated labels of lowercase ASCII letters, digits,
+and interior hyphens, embeds no credentials, carries a valid port when
+a port is present, and contains no whitespace or control characters.
+`retrieved` is exactly `YYYY-MM-DD` and a real calendar date.
 
 ## Validation
 
@@ -72,8 +89,14 @@ them:
   are represented.
 - Classification (for example MSC codes) and the dependency or
   cross-reference model between articles.
-- Which external sources to import. As of 2026-12-31 no importable
-  source has been confirmed: the nLab has no formal license (reuse is
-  allowed informally with acknowledgement), and new Encyclopedia of
-  Mathematics text is CC-BY-SA 3.0, which is share-alike.
+- Which external sources to import, and how textbook text would be
+  split into encyclopedia articles. As of 2026-12-31: the nLab has no
+  formal license (reuse is allowed informally with acknowledgement),
+  new Encyclopedia of Mathematics text is CC-BY-SA 3.0, and OpenStax
+  Calculus is CC-BY-NC-SA 4.0, so none of those can be imported.
+  Discrete Math with SageMath (Ahmed, Colman, and Lubliner) states
+  CC-BY-4.0 in its own front matter, so its license admits import,
+  but it is a SageMath tutorial textbook; which parts would become
+  articles, under what titles, is not decided, so nothing is imported
+  from it yet.
 - How articles are split, merged, or named beyond the slug rule.

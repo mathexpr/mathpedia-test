@@ -55,6 +55,26 @@ class ArticleFormatTest(unittest.TestCase):
         """Validate a fixture and return its error list."""
         return validate_articles.validate(self.build(entries, files))
 
+    def build_raw(self, manifest_text, files):
+        """Write a fixture with a literal manifest; return its root."""
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        root = Path(tmp.name)
+        articles = root / "articles"
+        articles.mkdir()
+        if isinstance(manifest_text, bytes):
+            (articles / "sources.json").write_bytes(manifest_text)
+        else:
+            (articles / "sources.json").write_text(manifest_text, encoding="utf-8")
+        for name, content in files.items():
+            if content is None:
+                (articles / name).mkdir()
+            elif isinstance(content, bytes):
+                (articles / name).write_bytes(content)
+            else:
+                (articles / name).write_text(content, encoding="utf-8")
+        return root
+
     def entry(self, **overrides):
         """Copy the baseline entry with field overrides."""
         entry = copy.deepcopy(VALID_ENTRY)
@@ -168,6 +188,178 @@ class ArticleFormatTest(unittest.TestCase):
         errors = self.errors([entry], {"prime-number.md": VALID_BODY})
         self.assertTrue(any("notes" in e for e in errors))
 
+    # Canonical manifest form
+
+    def test_doubled_hyphen_slug_is_rejected(self):
+        entry = self.entry(file="prime--number.md")
+        errors = self.errors([entry], {"prime--number.md": VALID_BODY})
+        self.assertTrue(any("slug" in e for e in errors))
+
+    def test_trailing_hyphen_slug_is_rejected(self):
+        entry = self.entry(file="prime-.md")
+        errors = self.errors([entry], {"prime-.md": VALID_BODY})
+        self.assertTrue(any("slug" in e for e in errors))
+
+    def test_padded_author_is_rejected(self):
+        errors = self.errors(
+            [self.entry(author=" contributors ")], {"prime-number.md": VALID_BODY}
+        )
+        self.assertTrue(any("author" in e for e in errors))
+
+    def test_control_character_in_title_is_rejected(self):
+        entry = self.entry(title="Prime\nnumber")
+        errors = self.errors([entry], {"prime-number.md": VALID_BODY})
+        self.assertTrue(any("title" in e and "control" in e for e in errors))
+
+    def test_padded_notes_are_rejected(self):
+        errors = self.errors(
+            [self.entry(notes=" note")], {"prime-number.md": VALID_BODY}
+        )
+        self.assertTrue(any("notes" in e for e in errors))
+
+    def test_non_string_title_does_not_crash(self):
+        errors = self.errors(
+            [self.entry(title=["Prime number"])], {"prime-number.md": VALID_BODY}
+        )
+        self.assertTrue(any("title" in e for e in errors))
+
+    def test_non_string_license_does_not_crash(self):
+        errors = self.errors(
+            [self.entry(license=["CC-BY-4.0"])], {"prime-number.md": VALID_BODY}
+        )
+        self.assertTrue(any("license" in e for e in errors))
+
+    def test_unsorted_entries_are_rejected(self):
+        ja = self.entry(file="aaa.md", title="Other", lang="ja")
+        files = {"prime-number.md": VALID_BODY, "aaa.md": "# Other\n\nBody.\n"}
+        errors = self.errors([self.entry(), ja], files)
+        self.assertTrue(any("sorted by file" in e for e in errors))
+
+    def test_duplicate_title_language_tag_case_is_rejected(self):
+        other = self.entry(file="prime.md", lang="en-US")
+        first = self.entry(lang="en-us")
+        files = {"prime-number.md": VALID_BODY, "prime.md": VALID_BODY}
+        errors = self.errors([first, other], files)
+        self.assertTrue(any("duplicate title" in e for e in errors))
+
+    def test_stray_file_in_articles_is_rejected(self):
+        root = self.build_raw(
+            '{"format": "mathpedia-test-sources/1", "sources": []}\n',
+            {"notes.txt": "stray\n"},
+        )
+        errors = validate_articles.validate(root)
+        self.assertTrue(any("stray file" in e for e in errors))
+
+    def test_subdirectory_in_articles_is_rejected(self):
+        root = self.build_raw(
+            '{"format": "mathpedia-test-sources/1", "sources": []}\n',
+            {"drafts": None},
+        )
+        errors = validate_articles.validate(root)
+        self.assertTrue(any("subdirectory" in e for e in errors))
+
+    def test_duplicate_manifest_key_is_rejected(self):
+        root = self.build_raw(
+            '{"format": "mathpedia-test-sources/1",'
+            ' "format": "mathpedia-test-sources/1", "sources": []}\n',
+            {},
+        )
+        errors = validate_articles.validate(root)
+        self.assertTrue(any("duplicate JSON key" in e for e in errors))
+
+    def test_duplicate_entry_key_is_rejected(self):
+        entry = json.dumps(VALID_ENTRY)
+        entry = entry.replace('"title":', '"title": "Prime number", "title":', 1)
+        root = self.build_raw(
+            '{"format": "mathpedia-test-sources/1", "sources": ['
+            + entry
+            + "]}\n",
+            {"prime-number.md": VALID_BODY},
+        )
+        errors = validate_articles.validate(root)
+        self.assertTrue(any("duplicate JSON key" in e for e in errors))
+
+    def test_manifest_without_final_newline_is_rejected(self):
+        root = self.build_raw(
+            '{"format": "mathpedia-test-sources/1", "sources": []}', {}
+        )
+        errors = validate_articles.validate(root)
+        self.assertTrue(any("end with a newline" in e for e in errors))
+
+    def test_manifest_crlf_is_rejected(self):
+        root = self.build_raw(
+            b'{"format": "mathpedia-test-sources/1", "sources": []}\r\n', {}
+        )
+        errors = validate_articles.validate(root)
+        self.assertTrue(any("LF" in e for e in errors))
+
+    def test_manifest_bom_is_rejected(self):
+        root = self.build_raw(
+            b'\xef\xbb\xbf{"format": "mathpedia-test-sources/1", "sources": []}\n',
+            {},
+        )
+        errors = validate_articles.validate(root)
+        self.assertTrue(any("byte-order mark" in e for e in errors))
+
+    def test_manifest_invalid_utf8_is_rejected(self):
+        root = self.build_raw(b"\xff\n", {})
+        errors = validate_articles.validate(root)
+        self.assertTrue(any("UTF-8" in e for e in errors))
+
+    # External source URL shape
+
+    def external_errors(self, source, retrieved="2026-12-31"):
+        """Validate one external-source fixture."""
+        entry = self.entry(source=source, retrieved=retrieved)
+        return self.errors([entry], {"prime-number.md": VALID_BODY})
+
+    def test_source_without_host_is_rejected(self):
+        self.assertTrue(self.external_errors("https:///prime-number"))
+
+    def test_source_with_credentials_is_rejected(self):
+        errors = self.external_errors("https://user:pass@example.org/prime")
+        self.assertTrue(any("credentials" in e for e in errors))
+
+    def test_source_with_invalid_port_is_rejected(self):
+        self.assertTrue(self.external_errors("https://example.org:99999/prime"))
+
+    def test_source_with_empty_port_is_rejected(self):
+        errors = self.external_errors("https://example.org:/prime")
+        self.assertTrue(any("empty port" in e for e in errors))
+
+    def test_source_with_uppercase_host_is_rejected(self):
+        errors = self.external_errors("https://EXAMPLE.org/prime")
+        self.assertTrue(any("host" in e for e in errors))
+
+    def test_source_with_underscore_host_is_rejected(self):
+        errors = self.external_errors("https://exa_mple.org/prime")
+        self.assertTrue(any("host" in e for e in errors))
+
+    def test_source_with_trailing_dot_host_is_rejected(self):
+        errors = self.external_errors("https://example.org./prime")
+        self.assertTrue(any("host" in e for e in errors))
+
+    def test_source_with_space_is_rejected(self):
+        errors = self.external_errors("https://example.org/prime number")
+        self.assertTrue(any("whitespace" in e for e in errors))
+
+    def test_source_with_valid_port_is_valid(self):
+        self.assertEqual(
+            self.external_errors("https://example.org:8443/prime"), []
+        )
+
+    def test_compact_retrieved_date_is_rejected(self):
+        errors = self.external_errors(
+            "https://example.org/prime", retrieved="20261231"
+        )
+        self.assertTrue(any("retrieved" in e for e in errors))
+
+    def test_week_retrieved_date_is_rejected(self):
+        errors = self.external_errors(
+            "https://example.org/prime", retrieved="2026-W01-1"
+        )
+        self.assertTrue(any("retrieved" in e for e in errors))
+
     # Article file rules
 
     def test_title_mismatch_is_rejected(self):
@@ -193,6 +385,21 @@ class ArticleFormatTest(unittest.TestCase):
         body = b"# Prime number\n\n\xff\xfe\n"
         errors = self.errors([self.entry()], {"prime-number.md": body})
         self.assertTrue(any("UTF-8" in e for e in errors))
+
+    def test_bom_is_rejected(self):
+        body = b"\xef\xbb\xbf# Prime number\n\nBody.\n"
+        errors = self.errors([self.entry()], {"prime-number.md": body})
+        self.assertTrue(any("byte-order mark" in e for e in errors))
+
+    def test_nul_in_body_is_rejected(self):
+        body = b"# Prime number\n\nBo\x00dy.\n"
+        errors = self.errors([self.entry()], {"prime-number.md": body})
+        self.assertTrue(any("control character" in e for e in errors))
+
+    def test_tab_in_body_is_valid(self):
+        body = "# Prime number\n\n\tIndented body.\n"
+        errors = self.errors([self.entry()], {"prime-number.md": body})
+        self.assertEqual(errors, [])
 
 
 if __name__ == "__main__":
