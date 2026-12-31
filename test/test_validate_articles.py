@@ -600,5 +600,94 @@ class ArticleFormatTest(unittest.TestCase):
         self.assertTrue(any("DNS length" in e for e in errors))
 
 
+    # Display-order and line-boundary characters, fragment delimiter
+
+    def test_bidi_control_in_body_is_rejected(self):
+        for char in ("\u202e", "\u2066"):
+            with self.subTest(char=repr(char)):
+                body = f"# Prime number\n\nBo{char}dy.\n"
+                errors = self.errors([self.entry()], {"prime-number.md": body})
+                self.assertTrue(
+                    any("bidirectional control" in e for e in errors)
+                )
+
+    def test_line_and_paragraph_separators_in_body_are_rejected(self):
+        for char in ("\u2028", "\u2029"):
+            with self.subTest(char=repr(char)):
+                body = f"# Prime number\n\nBo{char}dy.\n"
+                errors = self.errors([self.entry()], {"prime-number.md": body})
+                self.assertTrue(any("separator" in e for e in errors))
+
+    def test_bidi_control_in_author_is_rejected(self):
+        errors = self.errors(
+            [self.entry(author="a\u202eb")], {"prime-number.md": VALID_BODY}
+        )
+        self.assertTrue(
+            any("author" in e and "bidirectional" in e for e in errors)
+        )
+
+    def test_paragraph_separator_in_notes_is_rejected(self):
+        errors = self.errors(
+            [self.entry(notes="a\u2029b")], {"prime-number.md": VALID_BODY}
+        )
+        self.assertTrue(any("notes" in e and "separator" in e for e in errors))
+
+    def test_zero_width_joiner_and_non_joiner_in_body_are_valid(self):
+        body = "# Prime number\n\nA\u200db and c\u200cd.\n"
+        errors = self.errors([self.entry()], {"prime-number.md": body})
+        self.assertEqual(errors, [])
+
+    def test_source_with_second_fragment_delimiter_is_rejected(self):
+        errors = self.external_errors("https://example.org/prime#a#b")
+        self.assertTrue(any("fragment delimiter" in e for e in errors))
+
+    def test_source_with_question_mark_in_fragment_is_valid(self):
+        self.assertEqual(
+            self.external_errors("https://example.org/prime#what?why"), []
+        )
+
+    def test_symlink_articles_directory_is_rejected(self):
+        root = self.build([], {})
+        real = root / "real-articles"
+        (root / "articles").rename(real)
+        os.symlink(real, root / "articles")
+        errors = validate_articles.validate(root)
+        self.assertTrue(any("articles/" in e for e in errors))
+
+    def test_feff_inside_body_and_author_is_rejected(self):
+        body = "# Prime number\n\nBo\ufeffdy.\n"
+        errors = self.errors([self.entry()], {"prime-number.md": body})
+        self.assertTrue(any("U+FEFF" in e for e in errors))
+        errors = self.errors(
+            [self.entry(author="a\ufeffb")], {"prime-number.md": VALID_BODY}
+        )
+        self.assertTrue(any("author" in e and "U+FEFF" in e for e in errors))
+
+    def test_source_with_lowercase_percent_hex_is_rejected(self):
+        errors = self.external_errors("https://example.org/prime%2fnumber")
+        self.assertTrue(any("uppercase" in e for e in errors))
+
+    def test_source_with_unreserved_percent_escape_is_rejected(self):
+        for source in (
+            "https://example.org/%41",
+            "https://example.org/prime%7E",
+            "https://example.org/prime%2Dnumber",
+        ):
+            with self.subTest(source=source):
+                errors = self.external_errors(source)
+                self.assertTrue(any("unreserved" in e for e in errors))
+
+    def test_source_with_reserved_percent_escape_is_valid(self):
+        self.assertEqual(
+            self.external_errors("https://example.org/prime%2Fnumber"), []
+        )
+
+    def test_missing_articles_directory_is_rejected(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        errors = validate_articles.validate(Path(tmp.name))
+        self.assertTrue(any("articles" in e for e in errors))
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -68,6 +68,16 @@ def has_surrogate_or_noncharacter(text):
     )
 
 
+def has_forbidden_format(text):
+    """Report bidi controls, line separators, and U+FEFF."""
+    return any(
+        0x202A <= ord(char) <= 0x202E
+        or 0x2066 <= ord(char) <= 0x2069
+        or ord(char) in (0x2028, 0x2029, 0xFEFF)
+        for char in text
+    )
+
+
 def is_nfc(text):
     """Report whether text is in Unicode NFC."""
     return unicodedata.normalize("NFC", text) == text
@@ -89,6 +99,11 @@ def check_canonical_string(entry, field, where, errors, allow_empty=False):
         errors.append(
             f"{where}: {field} must not contain surrogates or noncharacters"
         )
+    if has_forbidden_format(value):
+        errors.append(
+            f"{where}: {field} must not contain bidirectional controls, "
+            f"line or paragraph separators, or U+FEFF"
+        )
     if not is_nfc(value):
         errors.append(f"{where}: {field} must be in Unicode NFC")
 
@@ -105,6 +120,22 @@ def check_source_url(source, where, errors):
     if re.search(r"%(?![0-9A-Fa-f]{2})", source):
         errors.append(f"{where}: source URL has an invalid percent escape")
         return
+    # Percent escapes are canonical: uppercase hex, never unreserved
+    for escape in re.findall(r"%([0-9A-Fa-f]{2})", source):
+        if escape != escape.upper():
+            errors.append(
+                f"{where}: source URL percent escape hex must be uppercase"
+            )
+            break
+        if chr(int(escape, 16)) in (
+            "ABCDEFGHIJKLMNOPQRSTUVWXYZ"
+            "abcdefghijklmnopqrstuvwxyz0123456789-._~"
+        ):
+            errors.append(
+                f"{where}: source URL percent escape encodes an "
+                f"unreserved character"
+            )
+            break
     try:
         parts = urlsplit(source)
         # Port access raises on out-of-range or malformed ports
@@ -142,6 +173,11 @@ def check_source_url(source, where, errors):
         errors.append(f"{where}: source URL path contains a dot segment")
     if source.endswith("?") or source.endswith("#") or "?#" in source:
         errors.append(f"{where}: source URL has an empty query or fragment")
+    # Fragment delimiter appears at most once per RFC 3986
+    if source.count("#") > 1:
+        errors.append(
+            f"{where}: source URL has more than one fragment delimiter"
+        )
 
 
 def check_lang(lang, where, errors):
@@ -231,6 +267,11 @@ def check_article(path, entry, errors):
         errors.append(f"{path.name}: control character other than tab or LF found")
     if has_surrogate_or_noncharacter(text):
         errors.append(f"{path.name}: surrogate or noncharacter found")
+    if has_forbidden_format(text):
+        errors.append(
+            f"{path.name}: bidirectional control, line or paragraph "
+            f"separator, or U+FEFF found"
+        )
     if not is_nfc(text):
         errors.append(f"{path.name}: text must be in Unicode NFC")
     if not text.endswith("\n"):
@@ -295,6 +336,13 @@ def validate(root):
     """Validate articles/ under root; return a list of error strings."""
     errors = []
     articles_dir = root / "articles"
+    # Articles directory itself is a real directory, never a symlink
+    try:
+        articles_mode = articles_dir.lstat().st_mode
+    except OSError:
+        return [f"missing {articles_dir}"]
+    if not stat.S_ISDIR(articles_mode):
+        return ["articles/: not a directory"]
     manifest_path = articles_dir / "sources.json"
     # Manifest is a regular file, never a symlink or special file
     try:

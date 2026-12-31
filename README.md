@@ -10,7 +10,8 @@ and a validator with formal tests.
 Articles live in `articles/` as `*.md` files, one article per file.
 The file name is a slug: segments of lowercase ASCII letters and
 digits joined by single hyphens (`prime-number.md`); no leading,
-trailing, or doubled hyphen. `articles/` contains exactly
+trailing, or doubled hyphen. `articles/` is itself a directory, not
+a symlink or other special file, and contains exactly
 `sources.json` and the listed article files: no other files, no
 subdirectories, and no symlinks or other special files.
 
@@ -20,7 +21,13 @@ subdirectories, and no symlinks or other special files.
   category Cc, including the C1 range U+0080 to U+009F) other than
   tab and LF, no byte-order mark, no surrogates, and no
   noncharacters (U+FDD0 to U+FDEF, and code points ending in FFFE
-  or FFFF).
+  or FFFF). It also contains no bidirectional control characters
+  (U+202A to U+202E and U+2066 to U+2069) and no line or paragraph
+  separators (U+2028 and U+2029), and no U+FEFF anywhere, not only
+  at the start: LF is the only line boundary, and
+  displayed order must not diverge from stored order. Other format
+  characters, such as the zero-width joiner and non-joiner that some
+  scripts need, are not excluded by this rule.
 - The first line is exactly `# <title>`, the article title as a level-1
   heading. The same title is recorded in the manifest.
 - The rest of the file is the article body in Markdown. How mathematics
@@ -77,14 +84,20 @@ keys at any level. Entries are sorted by `file`. String fields are
 canonical: `title`, `author`, and `attribution` are non-empty,
 `notes` may be empty, and none of them has leading or trailing
 whitespace, contains control characters (category Cc, including C1),
-surrogates, or noncharacters, or is outside Unicode NFC. An external
+surrogates, noncharacters, bidirectional control characters, line
+or paragraph separators, or U+FEFF, or is outside Unicode NFC. An external
 `source` is a canonical `https://` URL: it uses only the characters
 RFC 3986 allows in a URI (no whitespace, control characters,
 backslashes, or characters such as `<`, `>`, `"`, `{`, `}`, `|`, `^`,
 and `` ` ``), every `%` begins a
-two-hex-digit percent escape, the path contains no `.` or `..`
+two-hex-digit percent escape with uppercase hex digits, and no
+percent escape encodes an unreserved character (ASCII letters,
+digits, `-`, `.`, `_`, `~`), whose literal spelling is canonical.
+The path contains no `.` or `..`
 segment, and neither an empty query (`?` with nothing after it) nor
-an empty fragment (`#` with nothing after it) is present. It has a
+an empty fragment (`#` with nothing after it) is present. `#`
+appears at most once, as the fragment delimiter; a second `#` is
+not a character RFC 3986 allows inside a fragment. It has a
 host made of dot-separated labels of lowercase ASCII letters, digits,
 and interior hyphens, each label at most 63 characters and the whole
 host at most 253, embeds no credentials, and carries a valid port
