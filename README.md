@@ -153,10 +153,16 @@ them:
   stay excluded. An Introduction to Algebraic Combinatorics
   (Grinberg, version of 2026-12-26) is dedicated under CC0 1.0 in
   its own front matter, except that some exercises are adapted from
-  other authors' collections, which stay excluded. All are
-  textbooks, not encyclopedia articles, so the same splitting and
-  naming questions keep them unimported. Linear Algebra Done Openly
-  (Misseldine) is not a candidate yet: third-party listings disagree
-  about its license, and no license statement in its own front
-  matter has been confirmed.
+  other authors' collections, which stay excluded. Abstract Algebra
+  (Misseldine, 2025) likewise states CC BY 4.0 in its own front
+  matter, confirmed in the MisselBooks repository source
+  (`\copyleft{2025}` in the book source, defined in `preamble.sty`).
+  All are textbooks, not encyclopedia articles, so the same
+  splitting and naming questions keep them unimported. Linear
+  Algebra Done Openly (Misseldine, 2024-06-28) is not a candidate:
+  its own front matter carries no license statement at all, and
+  although the MisselBooks repository root `LICENSE` is the CC0 1.0
+  legal code, that same repository holds Abstract Algebra under a
+  CC BY 4.0 front-matter statement, so the scope of the repository
+  license over each book is unclear and is not relied on.
 - How articles are split, merged, or named beyond the slug rule.
