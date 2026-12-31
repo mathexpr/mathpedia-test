@@ -339,16 +339,20 @@ def validate(root):
     # Articles directory itself is a real directory, never a symlink
     try:
         articles_mode = articles_dir.lstat().st_mode
-    except OSError:
+    except FileNotFoundError:
         return [f"missing {articles_dir}"]
+    except OSError as exc:
+        return [f"articles/: cannot stat directory: {exc}"]
     if not stat.S_ISDIR(articles_mode):
         return ["articles/: not a directory"]
     manifest_path = articles_dir / "sources.json"
     # Manifest is a regular file, never a symlink or special file
     try:
         manifest_mode = manifest_path.lstat().st_mode
-    except OSError:
+    except FileNotFoundError:
         return [f"missing {manifest_path}"]
+    except OSError as exc:
+        return [f"sources.json: cannot stat manifest: {exc}"]
     if not stat.S_ISREG(manifest_mode):
         return ["sources.json: manifest is not a regular file"]
     manifest = load_manifest(manifest_path, errors)
@@ -393,7 +397,12 @@ def validate(root):
     # articles/ holds exactly the manifest and the listed articles
     on_disk = set()
     regular = set()
-    for path in sorted(articles_dir.iterdir()):
+    try:
+        # Materialise listing so OS errors surface as validation errors
+        paths = sorted(articles_dir.iterdir())
+    except OSError as exc:
+        return errors + [f"articles/: cannot list directory: {exc}"]
+    for path in paths:
         mode = path.lstat().st_mode
         if stat.S_ISLNK(mode) or not (stat.S_ISREG(mode) or stat.S_ISDIR(mode)):
             errors.append(

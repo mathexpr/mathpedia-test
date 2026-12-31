@@ -11,6 +11,7 @@ import sys
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "tools"))
 import validate_articles
@@ -687,6 +688,313 @@ class ArticleFormatTest(unittest.TestCase):
         self.addCleanup(tmp.cleanup)
         errors = validate_articles.validate(Path(tmp.name))
         self.assertTrue(any("articles" in e for e in errors))
+
+    # Slug shape boundaries from the README definition
+
+    def test_minimal_and_digit_slugs_are_valid(self):
+        for name in ("a.md", "123.md", "a1-b2.md"):
+            with self.subTest(name=name):
+                entry = self.entry(file=name)
+                errors = self.errors([entry], {name: VALID_BODY})
+                self.assertEqual(errors, [])
+
+    def test_non_slug_file_names_are_rejected(self):
+        for name in ("-prime.md", ".md", "prime_number.md",
+                     "prime.number.md", "prime.markdown", "prime.MD"):
+            with self.subTest(name=name):
+                entry = self.entry(file=name)
+                errors = self.errors([entry], {name: VALID_BODY})
+                self.assertTrue(any("slug" in e for e in errors))
+
+    # Language tag shape boundaries from the README definition
+
+    def test_language_tag_shape_boundaries_are_rejected(self):
+        for lang in ("e", "engl", "en-12", "en-abcd", "en-USA",
+                     "zh-Hant-12"):
+            with self.subTest(lang=lang):
+                errors = self.errors(
+                    [self.entry(lang=lang)], {"prime-number.md": VALID_BODY}
+                )
+                self.assertTrue(
+                    any("canonical language tag" in e for e in errors)
+                )
+
+    def test_script_region_variant_tag_is_valid(self):
+        errors = self.errors(
+            [self.entry(lang="zh-Hant-TW-1901")],
+            {"prime-number.md": VALID_BODY},
+        )
+        self.assertEqual(errors, [])
+
+    # Title identity by case folding beyond ASCII
+
+    def test_duplicate_title_greek_case_folding_is_rejected(self):
+        first = self.entry(title="Σ")
+        other = self.entry(file="prime.md", title="ς")
+        files = {
+            "prime-number.md": "# Σ\n\nBody.\n",
+            "prime.md": "# ς\n\nBody.\n",
+        }
+        errors = self.errors([first, other], files)
+        self.assertTrue(any("duplicate title" in e for e in errors))
+
+    # Canonical manifest strings in every field
+
+    def test_tab_in_manifest_string_is_rejected(self):
+        for field in ("title", "author", "attribution", "notes"):
+            with self.subTest(field=field):
+                entry = self.entry(**{field: "a\tb"})
+                errors = self.errors([entry], {"prime-number.md": VALID_BODY})
+                self.assertTrue(
+                    any(field in e and "control" in e for e in errors)
+                )
+
+    def test_non_nfc_manifest_strings_are_rejected(self):
+        for field in ("author", "attribution", "notes"):
+            with self.subTest(field=field):
+                entry = self.entry(**{field: "Cafe\u0301"})
+                errors = self.errors([entry], {"prime-number.md": VALID_BODY})
+                self.assertTrue(any(field in e and "NFC" in e for e in errors))
+
+    def test_forbidden_format_in_manifest_strings_is_rejected(self):
+        cases = (
+            ("attribution", "a\u202eb", "bidirectional"),
+            ("title", "a\u2028b", "separator"),
+            ("notes", "a\ufeffb", "U+FEFF"),
+            ("author", "a\ufffeb", "noncharacters"),
+        )
+        for field, value, marker in cases:
+            with self.subTest(field=field):
+                entry = self.entry(**{field: value})
+                errors = self.errors([entry], {"prime-number.md": VALID_BODY})
+                self.assertTrue(any(field in e and marker in e for e in errors))
+
+    def test_joiner_in_author_is_valid(self):
+        errors = self.errors(
+            [self.entry(author="a\u200db")], {"prime-number.md": VALID_BODY}
+        )
+        self.assertEqual(errors, [])
+
+    def test_surrogate_in_any_manifest_string_does_not_crash(self):
+        for field in ("file", "lang", "source", "license", "retrieved",
+                      "notes"):
+            with self.subTest(field=field):
+                entry = json.dumps(VALID_ENTRY).replace(
+                    json.dumps(VALID_ENTRY[field])
+                    if VALID_ENTRY[field] is not None
+                    else "null",
+                    '"a\\ud800b"',
+                    1,
+                )
+                root = self.build_raw(
+                    '{"format": "mathpedia-test-sources/1", "sources": ['
+                    + entry
+                    + "]}\n",
+                    {"prime-number.md": VALID_BODY},
+                )
+                self.assertTrue(validate_articles.validate(root))
+
+    # Manifest structure beyond the happy path
+
+    def test_manifest_top_level_shape_is_rejected(self):
+        for text in (
+            "[]\n",
+            '{"format": "mathpedia-test-sources/1"}\n',
+            '{"format": "mathpedia-test-sources/1", "sources": [],'
+            ' "extra": 1}\n',
+            '{"format": "other/1", "sources": []}\n',
+            '{"format": "mathpedia-test-sources/1", "sources": {}}\n',
+            '{"format": "mathpedia-test-sources/1", "sources": [null]}\n',
+            '{"format": "mathpedia-test-sources/1", "sources": [],}\n',
+            '{"format": "mathpedia-test-sources/1", "sources": []} {}\n',
+        ):
+            with self.subTest(text=text):
+                root = self.build_raw(text, {})
+                self.assertTrue(validate_articles.validate(root))
+
+    def test_missing_manifest_is_rejected(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        (Path(tmp.name) / "articles").mkdir()
+        errors = validate_articles.validate(Path(tmp.name))
+        self.assertTrue(any("missing" in e for e in errors))
+
+    def test_articles_as_regular_file_is_rejected(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        (Path(tmp.name) / "articles").write_text("not a directory\n")
+        errors = validate_articles.validate(Path(tmp.name))
+        self.assertTrue(any("not a directory" in e for e in errors))
+
+    def test_manifest_as_directory_is_rejected(self):
+        root = self.build([], {})
+        manifest = root / "articles" / "sources.json"
+        manifest.unlink()
+        manifest.mkdir()
+        errors = validate_articles.validate(root)
+        self.assertTrue(any("not a regular file" in e for e in errors))
+
+    def test_subdirectory_named_like_article_is_rejected(self):
+        manifest = json.dumps(
+            {"format": "mathpedia-test-sources/1",
+             "sources": [self.entry()]}
+        ) + "\n"
+        root = self.build_raw(manifest, {"prime-number.md": None})
+        errors = validate_articles.validate(root)
+        self.assertTrue(any("subdirectory" in e for e in errors))
+        self.assertTrue(any("missing file" in e for e in errors))
+
+    def test_hidden_stray_file_is_rejected(self):
+        root = self.build_raw(
+            '{"format": "mathpedia-test-sources/1", "sources": []}\n',
+            {".gitkeep": ""},
+        )
+        errors = validate_articles.validate(root)
+        self.assertTrue(any("stray file" in e for e in errors))
+
+    # Filesystem failures are errors, never crashes
+
+    def test_unlistable_articles_directory_is_an_error(self):
+        root = self.build([], {})
+        with mock.patch.object(
+            Path, "iterdir", side_effect=PermissionError("denied")
+        ):
+            errors = validate_articles.validate(root)
+        self.assertTrue(any("cannot list" in e for e in errors))
+
+    def test_unstattable_manifest_is_an_error(self):
+        root = self.build([], {})
+        real_lstat = Path.lstat
+
+        def flaky_lstat(path):
+            """Fail only for the manifest path."""
+            if path.name == "sources.json":
+                raise PermissionError("denied")
+            return real_lstat(path)
+
+        with mock.patch.object(Path, "lstat", flaky_lstat):
+            errors = validate_articles.validate(root)
+        self.assertTrue(any("cannot stat manifest" in e for e in errors))
+
+    # Retrieval dates are real Gregorian calendar dates
+
+    def test_leap_day_retrieved_dates(self):
+        for date in ("2024-02-29", "2000-02-29"):
+            with self.subTest(date=date):
+                self.assertEqual(
+                    self.external_errors(
+                        "https://example.org/prime", retrieved=date
+                    ),
+                    [],
+                )
+        for date in ("2023-02-29", "1900-02-29", "2026-04-31",
+                     "2026-13-01", "2026-00-10", "2026-01-00"):
+            with self.subTest(date=date):
+                errors = self.external_errors(
+                    "https://example.org/prime", retrieved=date
+                )
+                self.assertTrue(any("retrieved" in e for e in errors))
+
+    def test_non_string_retrieved_is_rejected(self):
+        for retrieved in (20261231, True, ["2026-12-31"]):
+            with self.subTest(retrieved=retrieved):
+                errors = self.external_errors(
+                    "https://example.org/prime", retrieved=retrieved
+                )
+                self.assertTrue(any("retrieved" in e for e in errors))
+
+    # Source URL boundaries from the README definition
+
+    def test_source_url_port_boundaries(self):
+        for source in ("https://example.org:1/prime",
+                       "https://example.org:65535/prime"):
+            with self.subTest(source=source):
+                self.assertEqual(self.external_errors(source), [])
+        for source in ("https://example.org:0/prime",
+                       "https://example.org:65536/prime",
+                       "https://example.org:+8443/prime",
+                       "https://example.org:8443:1/prime"):
+            with self.subTest(source=source):
+                self.assertTrue(self.external_errors(source))
+
+    def test_source_url_host_length_boundaries_are_valid(self):
+        label63 = "a" * 63
+        host253 = ".".join([label63, label63, label63, "b" * 61])
+        self.assertEqual(len(host253), 253)
+        for source in (f"https://{label63}.org/prime",
+                       f"https://{host253}/prime"):
+            with self.subTest(source=source):
+                self.assertEqual(self.external_errors(source), [])
+
+    def test_source_url_bad_host_labels_are_rejected(self):
+        for source in ("https://-example.org/prime",
+                       "https://example-.org/prime",
+                       "https://example..org/prime",
+                       "https://.example.org/prime",
+                       "https://@example.org/prime",
+                       "https://:8443/prime"):
+            with self.subTest(source=source):
+                self.assertTrue(self.external_errors(source))
+
+    def test_source_url_query_and_fragment_forms_are_valid(self):
+        for source in ("https://example.org/prime?x=1;y=2",
+                       "https://example.org/prime?x=1#section",
+                       "https://example.org/prime#section/sub",
+                       "https://example.org/.hidden/..hidden"):
+            with self.subTest(source=source):
+                self.assertEqual(self.external_errors(source), [])
+
+    def test_source_url_percent_rules_apply_everywhere(self):
+        for source in ("https://example.org/prime?x=%2f",
+                       "https://example.org/prime#%41",
+                       "https://example.org/%2E%2E/prime",
+                       "https://%65xample.org/prime"):
+            with self.subTest(source=source):
+                self.assertTrue(self.external_errors(source))
+
+    def test_source_spelling_is_exact(self):
+        for source in ("Original", "ORIGINAL", " original",
+                       "HTTPS://example.org/prime"):
+            with self.subTest(source=source):
+                entry = self.entry(source=source, retrieved="2026-12-31")
+                errors = self.errors([entry], {"prime-number.md": VALID_BODY})
+                self.assertTrue(any("source" in e for e in errors))
+
+    def test_license_spelling_is_exact(self):
+        for license_ in ("cc-by-4.0", "CC-BY-4", "CC0", "public domain"):
+            with self.subTest(license=license_):
+                errors = self.errors(
+                    [self.entry(license=license_)],
+                    {"prime-number.md": VALID_BODY},
+                )
+                self.assertTrue(any("license" in e for e in errors))
+
+    # Article text boundaries from the README definition
+
+    def test_other_cc_controls_in_body_are_rejected(self):
+        for char in ("\x0b", "\x0c", "\x7f", "\x1b"):
+            with self.subTest(char=repr(char)):
+                body = f"# Prime number\n\nBo{char}dy.\n"
+                errors = self.errors([self.entry()], {"prime-number.md": body})
+                self.assertTrue(
+                    any("control character" in e for e in errors)
+                )
+
+    def test_soft_hyphen_in_body_is_valid(self):
+        body = "# Prime number\n\nA\u00adbc.\n"
+        errors = self.errors([self.entry()], {"prime-number.md": body})
+        self.assertEqual(errors, [])
+
+    def test_empty_and_title_only_articles_are_rejected(self):
+        for body in ("", "\n", "# Prime number\n\n\n"):
+            with self.subTest(body=body):
+                errors = self.errors([self.entry()], {"prime-number.md": body})
+                self.assertTrue(errors)
+
+    def test_title_with_trailing_space_in_file_is_rejected(self):
+        body = "# Prime number \n\nBody.\n"
+        errors = self.errors([self.entry()], {"prime-number.md": body})
+        self.assertTrue(any("first line" in e for e in errors))
 
 
 if __name__ == "__main__":
