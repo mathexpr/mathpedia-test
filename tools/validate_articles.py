@@ -17,8 +17,13 @@ FORMAT_TAG = "mathpedia-test-sources/1"
 # Canonical slug: alnum segments joined by single hyphens
 FILE_RE = re.compile(r"^[a-z0-9]+(-[a-z0-9]+)*\.md$")
 
-# Language tag shape, e.g. en, ja, zh-Hant
-LANG_RE = re.compile(r"^[a-z]{2,3}(-[A-Za-z0-9]+)*$")
+# Canonical language tag: language, script, region, variants
+LANG_RE = re.compile(
+    r"^[a-z]{2,3}"
+    r"(-[A-Z][a-z]{3})?"
+    r"(-([A-Z]{2}|[0-9]{3}))?"
+    r"(-([a-z0-9]{5,8}|[0-9][a-z0-9]{3}))*$"
+)
 
 # Exact retrieval date shape; calendar validity checked separately
 DATE_RE = re.compile(r"^\d{4}-\d{2}-\d{2}$")
@@ -98,6 +103,23 @@ def check_source_url(source, where, errors):
         errors.append(f"{where}: source URL port out of range, got {port}")
 
 
+def check_lang(lang, where, errors):
+    """Check canonical language tag shape and distinct variants."""
+    if not isinstance(lang, str) or not LANG_RE.match(lang):
+        errors.append(
+            f"{where}: lang must be a canonical language tag, got {lang!r}"
+        )
+        return
+    # Strip language, script, and region; the rest are variants
+    subtags = lang.split("-")[1:]
+    if subtags and re.fullmatch(r"[A-Z][a-z]{3}", subtags[0]):
+        subtags = subtags[1:]
+    if subtags and re.fullmatch(r"[A-Z]{2}|[0-9]{3}", subtags[0]):
+        subtags = subtags[1:]
+    if len(set(subtags)) != len(subtags):
+        errors.append(f"{where}: lang variant subtags must be distinct")
+
+
 def check_entry(entry, where, errors):
     """Check one manifest entry's fields; return the entry or None."""
     if not isinstance(entry, dict):
@@ -115,8 +137,7 @@ def check_entry(entry, where, errors):
     for field in ("title", "author", "attribution"):
         check_canonical_string(entry, field, where, errors)
     check_canonical_string(entry, "notes", where, errors, allow_empty=True)
-    if not isinstance(entry["lang"], str) or not LANG_RE.match(entry["lang"]):
-        errors.append(f"{where}: lang must be a language tag, got {entry['lang']!r}")
+    check_lang(entry["lang"], where, errors)
     if not isinstance(entry["license"], str) or entry["license"] not in LICENSES:
         errors.append(
             f"{where}: license must be one of {sorted(LICENSES)}, "
@@ -241,9 +262,9 @@ def validate(root):
             errors.append(f"sources[{index}]: duplicate entry for {file}")
             continue
         entries[file] = entry
-        # One title per language, tags compared case-insensitively
+        # One title per language, titles compared by case folding
         if isinstance(entry["lang"], str) and isinstance(entry["title"], str):
-            key = (entry["lang"].lower(), entry["title"])
+            key = (entry["lang"].lower(), entry["title"].casefold())
             if key in titles:
                 errors.append(
                     f"sources[{index}]: duplicate title {entry['title']!r} "

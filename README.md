@@ -33,7 +33,7 @@ Articles of unknown origin are not accepted. Each entry records:
 | --- | --- |
 | `file` | Plain `*.md` file name under `articles/` |
 | `title` | Article title; must match the `# <title>` first line |
-| `lang` | Language tag of the article, e.g. `en`, `ja` |
+| `lang` | Canonical language tag of the article, e.g. `en`, `ja`, `zh-Hant`, `en-US` |
 | `author` | Author of the article text |
 | `source` | `original`, or the `https://` URL the text came from |
 | `license` | `CC-BY-4.0` or `CC0-1.0` |
@@ -48,8 +48,22 @@ CC-BY-4.0, CC0, or the public domain; share-alike text (for example
 CC-BY-SA) cannot be relicensed under CC-BY-4.0 and is not admitted.
 The manifest entry is the record of that check.
 
-Two articles in the same language never share a title; language tags
-compare case-insensitively for this rule.
+Two articles in the same language never share a title. Titles compare
+by Unicode case folding for this rule, so `Prime number` and
+`PRIME NUMBER` are the same title in one language, while the same
+title in different languages is allowed.
+
+A `lang` value is a canonical BCP 47 language tag restricted to the
+subtags an article language needs, in this order: a primary language
+subtag of two or three lowercase ASCII letters, an optional script
+subtag of four ASCII letters in title case (`Hant`), an optional
+region subtag of two uppercase ASCII letters or three digits (`US`,
+`419`), and any number of distinct variant subtags, each five to
+eight lowercase ASCII letters or digits, or four such characters
+beginning with a digit (`1901`). Extended language, extension, and
+private-use subtags, and grandfathered tags, are not admitted.
+Non-canonical casing such as `EN`, `en-us`, or `zh-hant` is rejected,
+not rewritten.
 
 The manifest itself is UTF-8 text with LF line endings, ends with a
 newline, and contains no duplicate JSON object keys at any level.
@@ -98,5 +112,15 @@ them:
   CC-BY-4.0 in its own front matter, so its license admits import,
   but it is a SageMath tutorial textbook; which parts would become
   articles, under what titles, is not decided, so nothing is imported
-  from it yet.
+  from it yet. Counting Rocks! An Introduction to Combinatorics
+  (Adams, Emmrich, Gillespie, Golden, and Pries, version of
+  2025-05-04) likewise states Attribution 4.0 International in its
+  own front matter, and Matrix Theory and Linear Algebra (Selinger,
+  based on Lyryx Learning and Kuttler) states CC BY 4.0 in its own
+  front matter, with earlier layers under CC BY 3.0, so attribution
+  layering needs care. The Metamath book (Megill, revised by
+  Wheeler) is dedicated under CC0 1.0 in its own front matter,
+  except short attributed quotations from copyrighted works, which
+  stay excluded. All are textbooks, not encyclopedia articles, so
+  the same splitting and naming questions keep them unimported.
 - How articles are split, merged, or named beyond the slug rule.

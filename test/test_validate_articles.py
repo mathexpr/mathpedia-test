@@ -242,6 +242,68 @@ class ArticleFormatTest(unittest.TestCase):
         errors = self.errors([first, other], files)
         self.assertTrue(any("duplicate title" in e for e in errors))
 
+    # Canonical language tags and title identity
+
+    def test_canonical_language_tags_are_valid(self):
+        for lang in ("en", "ja", "zh-Hant", "zh-Hant-TW", "es-419",
+                     "de-CH-1901", "sl-rozaj-biske"):
+            with self.subTest(lang=lang):
+                errors = self.errors(
+                    [self.entry(lang=lang)], {"prime-number.md": VALID_BODY}
+                )
+                self.assertEqual(errors, [])
+
+    def test_noncanonical_language_tag_case_is_rejected(self):
+        for lang in ("EN", "en-us", "en-Us", "zh-hant", "zh-HANT"):
+            with self.subTest(lang=lang):
+                errors = self.errors(
+                    [self.entry(lang=lang)], {"prime-number.md": VALID_BODY}
+                )
+                self.assertTrue(any("canonical language tag" in e for e in errors))
+
+    def test_unadmitted_language_subtags_are_rejected(self):
+        for lang in ("zh-cmn", "de-DE-u-co-phonebk", "en-x-private",
+                     "i-klingon", "en-1", "en--US"):
+            with self.subTest(lang=lang):
+                errors = self.errors(
+                    [self.entry(lang=lang)], {"prime-number.md": VALID_BODY}
+                )
+                self.assertTrue(any("canonical language tag" in e for e in errors))
+
+    def test_duplicate_variant_subtag_is_rejected(self):
+        errors = self.errors(
+            [self.entry(lang="sl-rozaj-rozaj")],
+            {"prime-number.md": VALID_BODY},
+        )
+        self.assertTrue(any("variant" in e for e in errors))
+
+    def test_duplicate_title_case_is_rejected(self):
+        other = self.entry(file="prime.md", title="PRIME NUMBER")
+        files = {
+            "prime-number.md": VALID_BODY,
+            "prime.md": "# PRIME NUMBER\n\nBody.\n",
+        }
+        errors = self.errors([self.entry(), other], files)
+        self.assertTrue(any("duplicate title" in e for e in errors))
+
+    def test_duplicate_title_case_folding_is_rejected(self):
+        first = self.entry(title="Straße")
+        other = self.entry(file="prime.md", title="STRASSE")
+        files = {
+            "prime-number.md": "# Straße\n\nBody.\n",
+            "prime.md": "# STRASSE\n\nBody.\n",
+        }
+        errors = self.errors([first, other], files)
+        self.assertTrue(any("duplicate title" in e for e in errors))
+
+    def test_same_title_case_in_different_languages_is_valid(self):
+        other = self.entry(file="prime.md", title="PRIME NUMBER", lang="ja")
+        files = {
+            "prime-number.md": VALID_BODY,
+            "prime.md": "# PRIME NUMBER\n\nBody.\n",
+        }
+        self.assertEqual(self.errors([self.entry(), other], files), [])
+
     def test_stray_file_in_articles_is_rejected(self):
         root = self.build_raw(
             '{"format": "mathpedia-test-sources/1", "sources": []}\n',
