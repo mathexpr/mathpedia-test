@@ -11,12 +11,16 @@ Articles live in `articles/` as `*.md` files, one article per file.
 The file name is a slug: segments of lowercase ASCII letters and
 digits joined by single hyphens (`prime-number.md`); no leading,
 trailing, or doubled hyphen. `articles/` contains exactly
-`sources.json` and the listed article files: no other files and no
-subdirectories.
+`sources.json` and the listed article files: no other files, no
+subdirectories, and no symlinks or other special files.
 
-- The file is UTF-8 text with LF line endings and ends with a newline.
-  It contains no control characters other than tab and LF, and no
-  byte-order mark.
+- The file is a regular file, not a symlink or other special file.
+  It is UTF-8 text with LF line endings and ends with a newline,
+  in Unicode NFC. It contains no control characters (Unicode
+  category Cc, including the C1 range U+0080 to U+009F) other than
+  tab and LF, no byte-order mark, no surrogates, and no
+  noncharacters (U+FDD0 to U+FDEF, and code points ending in FFFE
+  or FFFF).
 - The first line is exactly `# <title>`, the article title as a level-1
   heading. The same title is recorded in the manifest.
 - The rest of the file is the article body in Markdown. How mathematics
@@ -65,16 +69,28 @@ private-use subtags, and grandfathered tags, are not admitted.
 Non-canonical casing such as `EN`, `en-us`, or `zh-hant` is rejected,
 not rewritten.
 
-The manifest itself is UTF-8 text with LF line endings, ends with a
-newline, and contains no duplicate JSON object keys at any level.
-Entries are sorted by `file`. String fields are canonical: `title`,
-`author`, and `attribution` are non-empty, `notes` may be empty, and
-none of them has leading or trailing whitespace or contains control
-characters. An external `source` is a canonical `https://` URL: it has
-a host made of dot-separated labels of lowercase ASCII letters, digits,
-and interior hyphens, embeds no credentials, carries a valid port when
-a port is present, and contains no whitespace or control characters.
-`retrieved` is exactly `YYYY-MM-DD` and a real calendar date.
+The manifest itself is a regular file, not a symlink or other special
+file. It is UTF-8 text with LF line endings, ends with a newline, is
+strict JSON (the non-JSON constants `NaN`, `Infinity`, and
+`-Infinity` are not admitted), and contains no duplicate JSON object
+keys at any level. Entries are sorted by `file`. String fields are
+canonical: `title`, `author`, and `attribution` are non-empty,
+`notes` may be empty, and none of them has leading or trailing
+whitespace, contains control characters (category Cc, including C1),
+surrogates, or noncharacters, or is outside Unicode NFC. An external
+`source` is a canonical `https://` URL: it uses only the characters
+RFC 3986 allows in a URI (no whitespace, control characters,
+backslashes, or characters such as `<`, `>`, `"`, `{`, `}`, `|`, `^`,
+and `` ` ``), every `%` begins a
+two-hex-digit percent escape, the path contains no `.` or `..`
+segment, and neither an empty query (`?` with nothing after it) nor
+an empty fragment (`#` with nothing after it) is present. It has a
+host made of dot-separated labels of lowercase ASCII letters, digits,
+and interior hyphens, each label at most 63 characters and the whole
+host at most 253, embeds no credentials, and carries a valid port
+when a port is present, spelled without leading zeros and omitted
+when it is the default 443. `retrieved` is exactly `YYYY-MM-DD` and a
+real calendar date.
 
 ## Validation
 
@@ -121,6 +137,13 @@ them:
   layering needs care. The Metamath book (Megill, revised by
   Wheeler) is dedicated under CC0 1.0 in its own front matter,
   except short attributed quotations from copyrighted works, which
-  stay excluded. All are textbooks, not encyclopedia articles, so
-  the same splitting and naming questions keep them unimported.
+  stay excluded. An Introduction to Algebraic Combinatorics
+  (Grinberg, version of 2026-12-26) is dedicated under CC0 1.0 in
+  its own front matter, except that some exercises are adapted from
+  other authors' collections, which stay excluded. All are
+  textbooks, not encyclopedia articles, so the same splitting and
+  naming questions keep them unimported. Linear Algebra Done Openly
+  (Misseldine) is not a candidate yet: third-party listings disagree
+  about its license, and no license statement in its own front
+  matter has been confirmed.
 - How articles are split, merged, or named beyond the slug rule.

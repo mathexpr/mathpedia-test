@@ -6,6 +6,7 @@ Each test builds its own fixture tree in a temporary directory.
 
 import copy
 import json
+import os
 import sys
 import tempfile
 import unittest
@@ -462,6 +463,141 @@ class ArticleFormatTest(unittest.TestCase):
         body = "# Prime number\n\n\tIndented body.\n"
         errors = self.errors([self.entry()], {"prime-number.md": body})
         self.assertEqual(errors, [])
+
+    # Canonical text form: Cc including C1, NFC, scalars only
+
+    def test_c1_control_in_body_is_rejected(self):
+        body = "# Prime number\n\nBo\u0085dy.\n"
+        errors = self.errors([self.entry()], {"prime-number.md": body})
+        self.assertTrue(any("control character" in e for e in errors))
+
+    def test_c1_control_in_author_is_rejected(self):
+        errors = self.errors(
+            [self.entry(author="a\u009fb")], {"prime-number.md": VALID_BODY}
+        )
+        self.assertTrue(any("author" in e and "control" in e for e in errors))
+
+    def test_non_nfc_body_is_rejected(self):
+        body = "# Prime number\n\nCafe\u0301.\n"
+        errors = self.errors([self.entry()], {"prime-number.md": body})
+        self.assertTrue(any("NFC" in e for e in errors))
+
+    def test_non_nfc_title_is_rejected(self):
+        entry = self.entry(title="Cafe\u0301")
+        body = "# Cafe\u0301\n\nBody.\n"
+        errors = self.errors([entry], {"prime-number.md": body})
+        self.assertTrue(any("title" in e and "NFC" in e for e in errors))
+
+    def test_noncharacter_in_body_is_rejected(self):
+        body = "# Prime number\n\nBody\ufffe.\n"
+        errors = self.errors([self.entry()], {"prime-number.md": body})
+        self.assertTrue(any("noncharacter" in e for e in errors))
+
+    def test_surrogate_in_manifest_string_is_rejected(self):
+        entry = json.dumps(VALID_ENTRY).replace(
+            '"mathpedia-test contributors"', '"a\\ud800b"', 1
+        )
+        root = self.build_raw(
+            '{"format": "mathpedia-test-sources/1", "sources": ['
+            + entry
+            + "]}\n",
+            {"prime-number.md": VALID_BODY},
+        )
+        errors = validate_articles.validate(root)
+        self.assertTrue(any("surrogates" in e for e in errors))
+
+    def test_non_json_constant_is_rejected(self):
+        root = self.build_raw(
+            '{"format": "mathpedia-test-sources/1", "sources": NaN}\n', {}
+        )
+        errors = validate_articles.validate(root)
+        self.assertTrue(any("invalid JSON" in e for e in errors))
+
+    # Regular files only in articles/
+
+    def test_symlink_article_is_rejected(self):
+        root = self.build([self.entry()], {})
+        target = root / "target.md"
+        target.write_text(VALID_BODY, encoding="utf-8")
+        os.symlink(target, root / "articles" / "prime-number.md")
+        errors = validate_articles.validate(root)
+        self.assertTrue(any("symlink" in e for e in errors))
+
+    def test_symlink_manifest_is_rejected(self):
+        root = self.build([], {})
+        manifest = root / "articles" / "sources.json"
+        real = root / "real.json"
+        real.write_text(manifest.read_text(encoding="utf-8"), encoding="utf-8")
+        manifest.unlink()
+        os.symlink(real, manifest)
+        errors = validate_articles.validate(root)
+        self.assertTrue(any("not a regular file" in e for e in errors))
+
+    def test_fifo_article_is_rejected_without_reading(self):
+        root = self.build([self.entry()], {})
+        os.mkfifo(root / "articles" / "prime-number.md")
+        errors = validate_articles.validate(root)
+        self.assertTrue(any("special file" in e for e in errors))
+
+    # Canonical source URL, continued
+
+    def test_source_with_non_uri_character_is_rejected(self):
+        for source in (
+            "https://example.org/prime|number",
+            "https://example.org/prime\\number",
+            "https://example.org/prime\u00e9",
+        ):
+            with self.subTest(source=source):
+                errors = self.external_errors(source)
+                self.assertTrue(any("non-URI" in e for e in errors))
+
+    def test_source_with_bad_percent_escape_is_rejected(self):
+        for source in ("https://example.org/%zz", "https://example.org/%2"):
+            with self.subTest(source=source):
+                errors = self.external_errors(source)
+                self.assertTrue(any("percent escape" in e for e in errors))
+
+    def test_source_with_valid_percent_escape_is_valid(self):
+        self.assertEqual(
+            self.external_errors("https://example.org/prime%20number"), []
+        )
+
+    def test_source_with_dot_segment_is_rejected(self):
+        for source in (
+            "https://example.org/a/../prime",
+            "https://example.org/./prime",
+        ):
+            with self.subTest(source=source):
+                errors = self.external_errors(source)
+                self.assertTrue(any("dot segment" in e for e in errors))
+
+    def test_source_with_empty_query_or_fragment_is_rejected(self):
+        for source in (
+            "https://example.org/prime?",
+            "https://example.org/prime#",
+            "https://example.org/prime?#section",
+        ):
+            with self.subTest(source=source):
+                errors = self.external_errors(source)
+                self.assertTrue(any("empty query or fragment" in e for e in errors))
+
+    def test_source_with_default_port_is_rejected(self):
+        errors = self.external_errors("https://example.org:443/prime")
+        self.assertTrue(any("port is not canonical" in e for e in errors))
+
+    def test_source_with_leading_zero_port_is_rejected(self):
+        errors = self.external_errors("https://example.org:08443/prime")
+        self.assertTrue(any("port is not canonical" in e for e in errors))
+
+    def test_source_with_overlong_host_label_is_rejected(self):
+        source = "https://" + "a" * 64 + ".org/prime"
+        errors = self.external_errors(source)
+        self.assertTrue(any("DNS length" in e for e in errors))
+
+    def test_source_with_overlong_host_is_rejected(self):
+        host = ".".join(["a" * 63] * 4 + ["org"])
+        errors = self.external_errors(f"https://{host}/prime")
+        self.assertTrue(any("DNS length" in e for e in errors))
 
 
 if __name__ == "__main__":

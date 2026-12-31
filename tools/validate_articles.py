@@ -7,7 +7,9 @@ Format definition: README.md. Standard library only.
 import datetime
 import json
 import re
+import stat
 import sys
+import unicodedata
 from pathlib import Path
 from urllib.parse import urlsplit
 
@@ -49,11 +51,26 @@ FIELDS = {
 
 
 def has_control(text, allowed=""):
-    """Report control characters outside the allowed set."""
+    """Report Cc control characters outside the allowed set."""
     return any(
-        (ord(char) < 0x20 or ord(char) == 0x7F) and char not in allowed
+        unicodedata.category(char) == "Cc" and char not in allowed
         for char in text
     )
+
+
+def has_surrogate_or_noncharacter(text):
+    """Report surrogates and Unicode noncharacters."""
+    return any(
+        0xD800 <= ord(char) <= 0xDFFF
+        or 0xFDD0 <= ord(char) <= 0xFDEF
+        or ord(char) & 0xFFFE == 0xFFFE
+        for char in text
+    )
+
+
+def is_nfc(text):
+    """Report whether text is in Unicode NFC."""
+    return unicodedata.normalize("NFC", text) == text
 
 
 def check_canonical_string(entry, field, where, errors, allow_empty=False):
@@ -68,12 +85,25 @@ def check_canonical_string(entry, field, where, errors, allow_empty=False):
         errors.append(f"{where}: {field} must not have surrounding whitespace")
     if has_control(value):
         errors.append(f"{where}: {field} must not contain control characters")
+    if has_surrogate_or_noncharacter(value):
+        errors.append(
+            f"{where}: {field} must not contain surrogates or noncharacters"
+        )
+    if not is_nfc(value):
+        errors.append(f"{where}: {field} must be in Unicode NFC")
 
 
 def check_source_url(source, where, errors):
     """Check canonical external source URL shape."""
     if any(char.isspace() for char in source) or has_control(source):
         errors.append(f"{where}: source URL must not contain whitespace or controls")
+        return
+    if not re.fullmatch(r"[A-Za-z0-9\-._~:/?#@!$&'()*+,;=%]+", source):
+        errors.append(f"{where}: source URL contains a non-URI character")
+        return
+    # Every percent sign begins a two-hex-digit escape
+    if re.search(r"%(?![0-9A-Fa-f]{2})", source):
+        errors.append(f"{where}: source URL has an invalid percent escape")
         return
     try:
         parts = urlsplit(source)
@@ -99,8 +129,19 @@ def check_source_url(source, where, errors):
         not HOST_LABEL_RE.match(label) for label in host.split(".")
     ):
         errors.append(f"{where}: source URL host is not canonical, got {host!r}")
+    elif len(host) > 253 or any(len(label) > 63 for label in host.split(".")):
+        errors.append(f"{where}: source URL host exceeds DNS length limits")
     if port is not None and not 1 <= port <= 65535:
         errors.append(f"{where}: source URL port out of range, got {port}")
+    # Port spelling is canonical: no leading zeros, default omitted
+    raw_port = raw_authority.rpartition(":")[2] if ":" in raw_authority else ""
+    if raw_port and (raw_port != str(port) or port == 443):
+        errors.append(f"{where}: source URL port is not canonical, got {raw_port!r}")
+    # Path segments are literal: no dot segments to resolve away
+    if any(segment in (".", "..") for segment in parts.path.split("/")):
+        errors.append(f"{where}: source URL path contains a dot segment")
+    if source.endswith("?") or source.endswith("#") or "?#" in source:
+        errors.append(f"{where}: source URL has an empty query or fragment")
 
 
 def check_lang(lang, where, errors):
@@ -172,7 +213,11 @@ def check_entry(entry, where, errors):
 
 def check_article(path, entry, errors):
     """Check one article file against its manifest entry."""
-    raw = path.read_bytes()
+    try:
+        raw = path.read_bytes()
+    except OSError as exc:
+        errors.append(f"{path.name}: cannot read article: {exc}")
+        return
     try:
         text = raw.decode("utf-8")
     except UnicodeDecodeError:
@@ -184,6 +229,10 @@ def check_article(path, entry, errors):
         errors.append(f"{path.name}: CR found; LF line endings required")
     if has_control(text, allowed="\t\n"):
         errors.append(f"{path.name}: control character other than tab or LF found")
+    if has_surrogate_or_noncharacter(text):
+        errors.append(f"{path.name}: surrogate or noncharacter found")
+    if not is_nfc(text):
+        errors.append(f"{path.name}: text must be in Unicode NFC")
     if not text.endswith("\n"):
         errors.append(f"{path.name}: must end with a newline")
     lines = text.split("\n")
@@ -208,9 +257,18 @@ def reject_duplicate_keys(pairs):
     return obj
 
 
+def reject_json_constant(name):
+    """Reject the non-JSON constants Python otherwise accepts."""
+    raise ValueError(f"non-JSON constant {name}")
+
+
 def load_manifest(manifest_path, errors):
     """Read and decode the manifest; return the parsed value or None."""
-    raw = manifest_path.read_bytes()
+    try:
+        raw = manifest_path.read_bytes()
+    except OSError as exc:
+        errors.append(f"sources.json: cannot read manifest: {exc}")
+        return None
     try:
         text = raw.decode("utf-8")
     except UnicodeDecodeError:
@@ -223,8 +281,12 @@ def load_manifest(manifest_path, errors):
     if not text.endswith("\n"):
         errors.append("sources.json: must end with a newline")
     try:
-        return json.loads(text, object_pairs_hook=reject_duplicate_keys)
-    except (json.JSONDecodeError, ValueError) as exc:
+        return json.loads(
+            text,
+            object_pairs_hook=reject_duplicate_keys,
+            parse_constant=reject_json_constant,
+        )
+    except (json.JSONDecodeError, ValueError, RecursionError) as exc:
         errors.append(f"sources.json: invalid JSON: {exc}")
         return None
 
@@ -234,8 +296,13 @@ def validate(root):
     errors = []
     articles_dir = root / "articles"
     manifest_path = articles_dir / "sources.json"
-    if not manifest_path.is_file():
+    # Manifest is a regular file, never a symlink or special file
+    try:
+        manifest_mode = manifest_path.lstat().st_mode
+    except OSError:
         return [f"missing {manifest_path}"]
+    if not stat.S_ISREG(manifest_mode):
+        return ["sources.json: manifest is not a regular file"]
     manifest = load_manifest(manifest_path, errors)
     if manifest is None:
         return errors
@@ -277,20 +344,30 @@ def validate(root):
 
     # articles/ holds exactly the manifest and the listed articles
     on_disk = set()
+    regular = set()
     for path in sorted(articles_dir.iterdir()):
-        if path.is_dir():
+        mode = path.lstat().st_mode
+        if stat.S_ISLNK(mode) or not (stat.S_ISREG(mode) or stat.S_ISDIR(mode)):
+            errors.append(
+                f"{path.name}: symlink or special file not allowed in articles/"
+            )
+            if path.name.endswith(".md"):
+                on_disk.add(path.name)
+        elif stat.S_ISDIR(mode):
             errors.append(f"{path.name}: subdirectory not allowed in articles/")
         elif path.name == "sources.json":
             continue
         elif path.name.endswith(".md"):
             on_disk.add(path.name)
+            regular.add(path.name)
         else:
             errors.append(f"{path.name}: stray file in articles/")
     for name in sorted(on_disk - set(entries)):
         errors.append(f"{name}: no provenance entry in sources.json")
     for name in sorted(set(entries) - on_disk):
         errors.append(f"{name}: manifest entry names a missing file")
-    for name in sorted(on_disk & set(entries)):
+    # Only regular files are opened; special files are never read
+    for name in sorted(regular & set(entries)):
         check_article(articles_dir / name, entries[name], errors)
     return errors
 
